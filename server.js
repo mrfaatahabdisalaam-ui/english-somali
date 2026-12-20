@@ -1584,25 +1584,22 @@ app.post(
   upload.single("video"),
   async (req, res) => {
     let uploadedFile = null;
+    let uploadedByServer = false;
 
     try {
       const { title, description, lines } = req.body;
 
-      if (!req.file) {
-        return res.status(400).json({ error: "Video geli." });
-      }
-
       if (!title || !String(title).trim()) {
-        return res.status(400).json({ error: "Magaca casharka geli" });
+        return res.status(400).json({
+          error: "Magaca casharka geli"
+        });
       }
 
       let parsedLines;
 
       try {
         parsedLines =
-          typeof lines === "string"
-            ? JSON.parse(lines)
-            : lines;
+          typeof lines === "string" ? JSON.parse(lines) : lines;
       } catch (e) {
         return res.status(400).json({
           error: "Subtitles-ka JSON sax ma aha."
@@ -1615,17 +1612,25 @@ app.post(
         });
       }
 
-      uploadedFile = await uploadVideoToCloudinary(
-        req.file.path
-      );
+      let videoUrl = String(req.body.videoUrl || "").trim();
+      let videoPublicId = String(req.body.videoPublicId || "").trim();
 
-      const videoUrl = uploadedFile.secure_url;
-      const videoPublicId = uploadedFile.public_id;
+      // Habka hore: haddii file toos server-ka loo soo diro
+      if (req.file && !videoUrl) {
+        uploadedFile = await uploadVideoToCloudinary(req.file.path);
+        uploadedByServer = true;
+        videoUrl = uploadedFile.secure_url;
+        videoPublicId = uploadedFile.public_id;
+      }
 
-      const id = Date.now().toString();
-
-      const cleanTitle = String(title).trim();
-      const cleanDescription = String(description || "").trim();
+      if (
+        !videoUrl.startsWith("https://res.cloudinary.com/") ||
+        !videoPublicId
+      ) {
+        return res.status(400).json({
+          error: "Video URL ama Cloudinary Public ID sax ma aha."
+        });
+      }
 
       const cleanLines = parsedLines.map((x) => ({
         start: Number(x.start),
@@ -1633,6 +1638,25 @@ app.post(
         en: String(x.en || ""),
         so: String(x.so || "")
       }));
+
+      for (const line of cleanLines) {
+        if (
+          !Number.isFinite(line.start) ||
+          !Number.isFinite(line.end) ||
+          line.start < 0 ||
+          line.end <= line.start ||
+          !line.en.trim() ||
+          !line.so.trim()
+        ) {
+          return res.status(400).json({
+            error: "Subtitle xogtiisu sax ma aha."
+          });
+        }
+      }
+
+      const id = Date.now().toString();
+      const cleanTitle = String(title).trim();
+      const cleanDescription = String(description || "").trim();
 
       const result = await db.query(
         `INSERT INTO lessons
@@ -1651,20 +1675,19 @@ app.post(
           id,
           cleanTitle,
           cleanDescription,
-          String(videoPublicId),
-          String(videoUrl),
-          String(videoPublicId),
+          videoPublicId,
+          videoUrl,
+          videoPublicId,
           JSON.stringify(cleanLines)
         ]
       );
 
-      try {
-        await fs.promises.unlink(req.file.path);
-      } catch (deleteError) {
-        console.log(
-          "Local video delete warning:",
-          deleteError.message
-        );
+      if (req.file?.path) {
+        try {
+          await fs.promises.unlink(req.file.path);
+        } catch (deleteError) {
+          console.log("Local video delete warning:", deleteError.message);
+        }
       }
 
       const row = result.rows[0];
@@ -1682,7 +1705,7 @@ app.post(
           : null
       };
 
-      res.json({
+      return res.json({
         ok: true,
         item,
         message: "✅ Casharka waa la geliyey."
@@ -1691,17 +1714,14 @@ app.post(
     } catch (error) {
       console.error("ADD LESSON ERROR:", error);
 
-      if (uploadedFile?.public_id) {
+      if (uploadedByServer && uploadedFile?.public_id) {
         try {
           await cloudinary.uploader.destroy(
             uploadedFile.public_id,
             { resource_type: "video" }
           );
         } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup error:",
-            cleanupError.message
-          );
+          console.error("Cloudinary cleanup error:", cleanupError.message);
         }
       }
 
@@ -1711,7 +1731,7 @@ app.post(
         } catch (deleteError) {}
       }
 
-      res.status(500).json({
+      return res.status(500).json({
         error: error.message || "Lesson upload error"
       });
     }
