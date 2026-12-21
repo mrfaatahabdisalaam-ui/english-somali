@@ -3,6 +3,62 @@ const $ = id => document.getElementById(id);
 let me = null;
 let editingLessonId = null;
 
+const LESSON_DRAFT_KEY = 'englishSomaliLessonDraft';
+let lessonDraftVideo = { url: '', publicId: '', name: '' };
+
+function saveLessonDraft() {
+  if (!isAdmin()) return;
+  const lines = [...document.querySelectorAll('#subtitleRows .subtitle-row')].map(row => ({
+    start: row.querySelector('.sub-start')?.value || '',
+    end: row.querySelector('.sub-end')?.value || '',
+    en: row.querySelector('.sub-en')?.value || '',
+    so: row.querySelector('.sub-so')?.value || ''
+  }));
+  try {
+    localStorage.setItem(LESSON_DRAFT_KEY, JSON.stringify({
+      title: $('title')?.value || '',
+      description: $('desc')?.value || '',
+      lines,
+      videoUrl: lessonDraftVideo.url,
+      videoPublicId: lessonDraftVideo.publicId,
+      videoName: lessonDraftVideo.name,
+      savedAt: Date.now()
+    }));
+  } catch (error) {
+    console.error('Draft save error:', error);
+  }
+}
+
+function restoreLessonDraft() {
+  let draft;
+  try {
+    draft = JSON.parse(localStorage.getItem(LESSON_DRAFT_KEY) || 'null');
+  } catch { return; }
+  if (!draft) return;
+
+  if ($('title')) $('title').value = draft.title || '';
+  if ($('desc')) $('desc').value = draft.description || '';
+
+  lessonDraftVideo = {
+    url: draft.videoUrl || '',
+    publicId: draft.videoPublicId || '',
+    name: draft.videoName || ''
+  };
+
+  const rows = $('subtitleRows');
+  if (rows) {
+    rows.innerHTML = '';
+    (draft.lines || []).forEach(line => addSubtitleRow(line));
+    if (!draft.lines?.length) addSubtitleRow();
+  }
+
+  const status = $('uploadStatus');
+  if (status) status.textContent = draft.videoUrl
+    ? 'Draft waa la soo celiyey. Video-ga Cloudinary ayuu ku kaydsan yahay.'
+    : 'Qoraalladii waa la soo celiyey. Video-ga dib u dooro.';
+}
+
+
 const esc = value =>
   String(value ?? '').replace(/[&<>"']/g, c => ({
     '&':'&amp;',
@@ -11,6 +67,46 @@ const esc = value =>
     '"':'&quot;',
     "'":'&#39;'
   }[c]));
+
+
+async function uploadDraftVideo() {
+  if (lessonDraftVideo.url && lessonDraftVideo.publicId) {
+    return lessonDraftVideo;
+  }
+
+  const video = $('video')?.files?.[0];
+  if (!video) throw new Error('Video-ga dib u dooro.');
+
+  const status = $('uploadStatus');
+  if (status) status.textContent = '⏳ Video-ga Cloudinary ayaa la kaydinayaa...';
+
+  const config = await api('/api/cloudinary-config');
+  const form = new FormData();
+  form.append('file', video);
+  form.append('upload_preset', config.uploadPreset);
+
+  const response = await fetch(
+    `https://api.cloudinary.com/v1_1/${config.cloudName}/video/upload`,
+    { method: 'POST', body: form }
+  );
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(data.error?.message || 'Cloudinary upload failed.');
+  }
+
+  lessonDraftVideo = {
+    url: data.secure_url,
+    publicId: data.public_id,
+    name: video.name
+  };
+
+  saveLessonDraft();
+
+  if (status) status.textContent = '✅ Video-ga Cloudinary waa la kaydiyey.';
+  return lessonDraftVideo;
+}
 
 async function api(url, options = {}) {
   const config = { ...options, headers: { ...(options.headers || {}) } };
@@ -1770,7 +1866,7 @@ async function uploadLesson(event) {
   const title = $('title')?.value.trim();
   const description = $('description')?.value.trim() || '';
 
-  if (!video) {
+  if (!video && !lessonDraftVideo.url) {
     toast('Video dooro.');
     return;
   }
@@ -1826,40 +1922,21 @@ async function uploadLesson(event) {
       button.textContent = '⏳ Uploading...';
     }
 
-    const config = await api('/api/cloudinary-config');
-
-    const cloudinaryForm = new FormData();
-    cloudinaryForm.append('file', video);
-    cloudinaryForm.append('upload_preset', config.uploadPreset);
-
-    const cloudinaryResponse = await fetch(
-      `https://api.cloudinary.com/v1_1/${config.cloudName}/video/upload`,
-      {
-        method: 'POST',
-        body: cloudinaryForm
-      }
-    );
-
-    const cloudinaryData =
-      await cloudinaryResponse.json().catch(() => ({}));
-
-    if (!cloudinaryResponse.ok) {
-      throw new Error(
-        cloudinaryData.error?.message ||
-        `Cloudinary upload failed: HTTP ${cloudinaryResponse.status}`
-      );
-    }
+    const uploadedVideo = await uploadDraftVideo();
 
     const result = await api('/api/admin/lesson', {
       method: 'POST',
       body: JSON.stringify({
         title,
         description,
-        videoUrl: cloudinaryData.secure_url,
-        videoPublicId: cloudinaryData.public_id,
+        videoUrl: uploadedVideo.url,
+        videoPublicId: uploadedVideo.publicId,
         lines
       })
     });
+
+    localStorage.removeItem(LESSON_DRAFT_KEY);
+    lessonDraftVideo = { url: '', publicId: '', name: '' };
 
     if (status) {
       status.textContent =
@@ -1942,6 +2019,7 @@ function addSubtitleRow(line = {}) {
 
   row.querySelector('.edit-remove').onclick = () => {
     row.remove();
+    saveLessonDraft();
   };
 
   container.appendChild(row);
@@ -2081,27 +2159,38 @@ function setupAdminEvents() {
   window.adminEventsReady = true;
 
   $('lessonForm')?.addEventListener('submit', uploadLesson);
+  restoreLessonDraft();
+  $('lessonForm')?.addEventListener('input', saveLessonDraft);
+  $('lessonForm')?.addEventListener('change', saveLessonDraft);
 
   $('addSubtitle')?.addEventListener('click', () => {
     addSubtitleRow();
+    saveLessonDraft();
   });
 
   $('aiSubtitleBtn')?.addEventListener('click', generateAISubtitles);
 
   setupTimestampEditor();
 
-  // 🎬 VIDEO LA DOORTO → AI SUBTITLES SI TOOS AH U BILAAB
+  // Video-ga kaydi; subtitles-ka gacanta ha taaban.
   $('video')?.addEventListener('change', async () => {
     const video = $('video')?.files?.[0];
-
     if (!video) return;
 
-    // Nadiifi subtitles-kii hore
-    const rows = $('subtitleRows');
-    if (rows) rows.innerHTML = '';
+    lessonDraftVideo = {
+      url: '',
+      publicId: '',
+      name: video.name
+    };
+    saveLessonDraft();
 
-    // AI si otomaatig ah u bilow
-    await generateAISubtitles();
+    try {
+      await uploadDraftVideo();
+      saveLessonDraft();
+    } catch (error) {
+      console.error('Draft video upload:', error);
+      toast(error.message || 'Video upload wuu fashilmay.');
+    }
   });
 
   $('refreshUsers')?.addEventListener('click', async () => {
