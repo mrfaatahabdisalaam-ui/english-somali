@@ -1606,7 +1606,7 @@ app.post(
         });
       }
 
-      if (!Array.isArray(parsedLines) || !parsedLines.length) {
+      if (!Array.isArray(parsedLines)) {
         return res.status(400).json({
           error: "Ku dar ugu yaraan hal subtitle"
         });
@@ -2211,7 +2211,7 @@ app.post(
         parsedLines = lines;
       }
 
-      if (!Array.isArray(parsedLines) || !parsedLines.length) {
+      if (!Array.isArray(parsedLines)) {
         return res.status(400).json({
           error: "Ku dar ugu yaraan hal subtitle."
         });
@@ -2411,7 +2411,7 @@ app.put(
         });
       }
 
-      if (!Array.isArray(lines) || !lines.length) {
+      if (!Array.isArray(lines)) {
         return res.status(400).json({
           error: 'Ku dar ugu yaraan hal subtitle'
         });

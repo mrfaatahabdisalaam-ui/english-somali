@@ -1786,15 +1786,20 @@ async function uploadLesson(event) {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
 
-    const start = Number(row.querySelector('.sub-start')?.value);
-    const end = Number(row.querySelector('.sub-end')?.value);
+    const startValue = row.querySelector('.sub-start')?.value.trim() || '';
+    const endValue = row.querySelector('.sub-end')?.value.trim() || '';
     const en = row.querySelector('.sub-en')?.value.trim() || '';
     const so = row.querySelector('.sub-so')?.value.trim() || '';
 
-    if (!Number.isFinite(start) ||
+    if (!startValue && !endValue && !en && !so) continue;
+
+    const start = Number(startValue);
+    const end = Number(endValue);
+
+    if (!startValue || !endValue ||
+        !Number.isFinite(start) ||
         !Number.isFinite(end) ||
-        start < 0 ||
-        end <= start) {
+        start < 0 || end <= start) {
       toast(`Subtitle #${i + 1}: waqtiga sax.`);
       return;
     }
@@ -1805,11 +1810,6 @@ async function uploadLesson(event) {
     }
 
     lines.push({ start, end, en, so });
-  }
-
-  if (!lines.length) {
-    toast('Ugu yaraan hal subtitle geli.');
-    return;
   }
 
   const status = $('uploadStatus');
