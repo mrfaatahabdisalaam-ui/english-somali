@@ -1694,7 +1694,6 @@ async function generateAISubtitles() {
   }
 
   try {
-    rows.innerHTML = '';
 
     if (status) {
       status.textContent =
@@ -1820,11 +1819,14 @@ async function generateAISubtitles() {
       });
 
       count++;
+      saveLessonDraft();
     }
 
     if (!count) {
       throw new Error('English subtitles sax ah lama helin.');
     }
+
+    saveLessonDraft();
 
     if (status) {
       status.textContent =
