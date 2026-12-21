@@ -1578,6 +1578,66 @@ async function saveLessonEdit() {
   }
 }
 
+
+const AI_LESSON_DRAFT_KEY = "englishSomaliAIDraftV1";
+
+function saveAILessonDraft() {
+  try {
+    const rows = [...document.querySelectorAll(
+      '#subtitleRows .subtitle-row'
+    )];
+
+    const draft = {
+      title: $('title')?.value || '',
+      description: $('desc')?.value || '',
+      videoName: $('video')?.files?.[0]?.name || '',
+      subtitles: rows.map(row => ({
+        start: row.querySelector('.sub-start')?.value || '',
+        end: row.querySelector('.sub-end')?.value || '',
+        en: row.querySelector('.sub-en')?.value || '',
+        so: row.querySelector('.sub-so')?.value || ''
+      })),
+      savedAt: Date.now()
+    };
+
+    localStorage.setItem(
+      AI_LESSON_DRAFT_KEY,
+      JSON.stringify(draft)
+    );
+  } catch (error) {
+    console.error('AI DRAFT SAVE ERROR:', error);
+  }
+}
+
+function restoreAILessonDraft() {
+  try {
+    const raw = localStorage.getItem(AI_LESSON_DRAFT_KEY);
+    if (!raw) return;
+
+    const draft = JSON.parse(raw);
+    if (!draft || !Array.isArray(draft.subtitles)) return;
+
+    const rows = $('subtitleRows');
+    if (!rows || rows.children.length) return;
+
+    if ($('title')) $('title').value = draft.title || '';
+    if ($('desc')) $('desc').value = draft.description || '';
+
+    draft.subtitles.forEach(line => addSubtitleRow(line));
+
+    const status = $('uploadStatus');
+    if (status) {
+      status.textContent =
+        '♻️ Qoraalkii hore waa la soo celiyey. Video-ga dib u dooro si aad casharka u sii waddo.';
+      show('uploadStatus');
+    }
+
+    console.log('AI lesson draft restored.');
+  } catch (error) {
+    console.error('AI DRAFT RESTORE ERROR:', error);
+  }
+}
+
 let browserWhisper = null;
 let browserWhisperLoading = false;
 
@@ -1598,7 +1658,10 @@ async function generateAISubtitles() {
   }
 
   try {
+    const arrayBuffer = await video.arrayBuffer();
+
     rows.innerHTML = '';
+    saveAILessonDraft();
 
     if (status) {
       status.textContent =
@@ -1642,8 +1705,6 @@ async function generateAISubtitles() {
       status.textContent =
         '🔊 Video-ga ayaa la dhageysanayaa... English + timestamps ayaa la sameynayaa.';
     }
-
-    const arrayBuffer = await video.arrayBuffer();
 
     const AudioCtx =
       window.AudioContext ||
@@ -1723,6 +1784,7 @@ async function generateAISubtitles() {
         so: ''
       });
 
+      saveAILessonDraft();
       count++;
     }
 
@@ -1868,6 +1930,8 @@ async function uploadLesson(event) {
 
     toast('✅ Lesson cusub waa la geliyey.');
 
+    localStorage.removeItem(AI_LESSON_DRAFT_KEY);
+
     $('lessonForm').reset();
     $('subtitleRows').innerHTML = '';
 
@@ -1942,6 +2006,7 @@ function addSubtitleRow(line = {}) {
 
   row.querySelector('.edit-remove').onclick = () => {
     row.remove();
+    saveAILessonDraft();
   };
 
   container.appendChild(row);
@@ -2080,6 +2145,14 @@ function setupAdminEvents() {
 
   window.adminEventsReady = true;
 
+  restoreAILessonDraft();
+
+  $('subtitleRows')?.addEventListener('input', saveAILessonDraft);
+  $('subtitleRows')?.addEventListener('change', saveAILessonDraft);
+
+  $('title')?.addEventListener('input', saveAILessonDraft);
+  $('desc')?.addEventListener('input', saveAILessonDraft);
+
   $('lessonForm')?.addEventListener('submit', uploadLesson);
 
   $('addSubtitle')?.addEventListener('click', () => {
@@ -2096,11 +2169,29 @@ function setupAdminEvents() {
 
     if (!video) return;
 
-    // Nadiifi subtitles-kii hore
+    // Haddii qoraal hore jiro, ilaali oo ha tirtirin.
     const rows = $('subtitleRows');
-    if (rows) rows.innerHTML = '';
+    const hasSubtitleContent = [...(rows?.querySelectorAll('.subtitle-row') || [])]
+      .some(row =>
+        row.querySelector('.sub-start')?.value ||
+        row.querySelector('.sub-end')?.value ||
+        row.querySelector('.sub-en')?.value ||
+        row.querySelector('.sub-so')?.value
+      );
 
-    // AI si otomaatig ah u bilow
+    if (hasSubtitleContent) {
+      saveAILessonDraft();
+
+      const status = $('uploadStatus');
+      if (status) {
+        status.textContent =
+          '♻️ Qoraalkii hore waa la ilaaliyey. Waad sii sixi kartaa ama casharka waad soo gelin kartaa.';
+        show('uploadStatus');
+      }
+      return;
+    }
+
+    // Haddii draft hore jirin, AI si otomaatig ah u bilow.
     await generateAISubtitles();
   });
 
